@@ -1,0 +1,26 @@
+{
+ "rmd_files": 898,
+ "maplist_entries": 599,
+ "job2_breeds": 1415,
+ "maps_with_monsters": 668,
+ "maps_with_image": 520,
+ "maps_without_image": 148,
+ "maps_from_maplist": 436,
+ "maps_extra": 232,
+ "breeds_used": 867,
+ "spawns": 4239,
+ "points": 59050,
+ "skipped_no_monster": 230,
+ "unresolved_singles": 15016,
+ "unresolved_maps": 55,
+ "parse_errors": [],
+ "mirrors": {
+  "groups": 45,
+  "groups_with_diff": 35,
+  "groups_identical": 10,
+  "maps_in_groups": 170,
+  "maps_shown_in_list": 541,
+  "maps_hidden_as_identical": 127
+ },
+ "elapsed_sec": 6.1
+}
