@@ -1865,7 +1865,7 @@ function renderMirrorSection(mid) {
   });
   const hasMonsterDiff = monsterDiffs.length > 0;
   const badgeClass = hasMonsterDiff ? 'has-diff' : 'map-only';
-  const badgeText = hasMonsterDiff ? (mapNotes.length ? 'ミラー差分あり' : 'ミラー差分あり') : 'マップ配置のみ差分';
+  const badgeText = hasMonsterDiff ? 'ミラー差分あり' : 'マップ配置のみ差分';
 
   // メンバー一覧（表示対象はリンク、同一内容は名前だけ）
   const memberHtml = group.variants.map(v => {
@@ -1904,8 +1904,11 @@ function renderMirrorSection(mid) {
         }
         return `<td class="${cls}${arrow}">${escHtml(mirrorValueText(c.key, row.raw))}</td>`;
       }).join('');
+      const baseRaw = md.rows[0] ? md.rows[0].raw : null;
       let diffTxt = '変化なし';
-      if (v.isBaseline) diffTxt = '基準';
+      if (v.isBaseline) diffTxt = row.raw ? '基準' : '基準（出現なし）';
+      else if (!row.raw) diffTxt = '出現なし';
+      else if (!baseRaw) diffTxt = '追加';
       else if (row.diffCols.length) {
         const labels = row.diffCols.map(k => (cols.find(c => c.key === k) || {}).label || k);
         diffTxt = labels.join(' / ');

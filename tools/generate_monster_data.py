@@ -302,7 +302,6 @@ def build(raw_dir: str, site_dir: str) -> dict:
         'unresolved_maps': unresolved_maps,
         'parse_errors': errors,
         'mirrors': mirror_summary,
-        'elapsed_sec': round(time.time() - t0, 1),
     }
     with open(os.path.join(site_dir, 'data', 'build_info.json'), 'w', encoding='utf-8', newline='\n') as f:
         json.dump(info, f, ensure_ascii=False, indent=1)

@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   pages: write
   id-token: write
 
@@ -56,17 +56,8 @@ jobs:
       - name: Build site data
         run: python tools/build_site.py --raw-dir raw --site-dir .
 
-      - name: Commit regenerated assets
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A data maps monsters
-          if git diff --cached --quiet; then
-            echo "No changes in generated assets."
-          else
-            git commit -m "chore: rebuild site data [skip ci]"
-            git push
-          fi
+      - name: Show build summary
+        run: cat data/build_info.json
 
       - name: Stage Pages artifact
         run: |

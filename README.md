@@ -110,10 +110,9 @@ python tools/generate_skill_data.py   --raw-dir raw --site-dir .
 
 1. Release `raw-data` の `outlaw_raw_data.zip` を取得して `raw/` に展開
 2. `tools/build_site.py` で `data/` `maps/` `monsters/` を再生成
-3. 生成物に差分があれば自動コミット
-4. `index.html` + `assets` + 生成物を GitHub Pages にデプロイ
+3. `index.html` + `assets` + 生成物を GitHub Pages にデプロイ
 
-生データを更新した場合は、新しい `outlaw_raw_data.zip` を Release `raw-data` にアップロードしてから Actions を手動実行してください。
+Actions はビルドとデプロイのみを行い、リポジトリへの自動コミットはしません（画像PNGのバイト列が実行環境の zlib により僅かに変わるため）。リポジトリ内の `data/` `maps/` `monsters/` はローカルビルド時点のスナップショットです。生データを更新した場合は、新しい `outlaw_raw_data.zip` を Release `raw-data` にアップロードし、ローカルでも再ビルド・コミットしたうえで Actions を手動実行してください。
 
 ## データ形式メモ
 
