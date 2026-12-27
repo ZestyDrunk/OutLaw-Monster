@@ -23,7 +23,7 @@ import sys
 import time
 
 from rmd_parser import RmdMap, collect_area_markers, decode_text, parse_job2
-from mirror_analysis import build_mirror_data, write_mirror_js
+from mirror_analysis import build_mirror_data, write_mirror_js, variant_token, core_name, base_stem
 
 CHAR_TYPE_MONSTER = 2
 
@@ -141,9 +141,34 @@ def build(raw_dir: str, site_dir: str) -> dict:
         assigned[key] = mid
         used_mids.add(mid)
 
-    for stem, fname, ml, rmd in parsed:
+    # Mirror / super variants are built from the origin map's terrain.  The game
+    # asset manifest ships no TGA for them, so borrow the origin map's image
+    # when the variant itself has no TGA (same width/height and terrain layout).
+    parsed_named = [(stem, fname, ml, rmd, ((ml['name'] if ml else '') or rmd.map_name or fname))
+                    for stem, fname, ml, rmd in parsed]
+    origins_by_key = {}
+    for entry in parsed_named:
+        stem, fname, ml, rmd, name = entry
+        if variant_token(name):
+            continue
+        key = (base_stem(fname), core_name(name))
+        cur = origins_by_key.get(key)
+        def _rank(e):
+            return (0 if e[0].lower() in tga_stems else 1, 0 if e[2] else 1, len(e[1]), e[1].lower())
+        if cur is None or _rank(entry) < _rank(cur):
+            origins_by_key[key] = entry
+    shared_img: dict[str, str] = {}
+    for stem, fname, ml, rmd, name in parsed_named:
+        if not variant_token(name):
+            continue
+        if stem.lower() in tga_stems:
+            continue
+        origin = origins_by_key.get((base_stem(fname), core_name(name)))
+        if origin is not None and origin[0].lower() in tga_stems:
+            shared_img[stem.lower()] = origin[0]
+
+    for stem, fname, ml, rmd, name in parsed_named:
         mid = assigned[stem.lower()]
-        name = (ml['name'] if ml else '') or rmd.map_name or fname
         portals, secret_entrances, named_areas = collect_area_markers(rmd.areas)
 
         spawn_map: dict[tuple[int, int], dict] = {}
@@ -229,7 +254,13 @@ def build(raw_dir: str, site_dir: str) -> dict:
             npc['cnt'] = len(npc['points'])
 
         has_tga = stem.lower() in tga_stems
-        img = f'maps/{stem}.png' if has_tga else None
+        origin_stem = shared_img.get(stem.lower())
+        if has_tga:
+            img = f'maps/{stem}.png'
+        elif origin_stem:
+            img = f'maps/{origin_stem}.png'   # mirror/super variants share the origin map image
+        else:
+            img = None
         sig_src = '|'.join(sorted(
             f"{job2}:{sp['iid']}:{sp['min']}:{sp['max']}:{sp['npc']}:{sp['chp']}:{sp['cexp']}:{sp['cap']}"
             + (':bt' if sp.get('block_tame') else '')
@@ -251,6 +282,7 @@ def build(raw_dir: str, site_dir: str) -> dict:
             'areas': named_areas,
             'sig': sig,
             'in_maplist': bool(ml),
+            **({'img_shared': True, 'img_from': f'{origin_stem}.rmd'} if (not has_tga and origin_stem) else {}),
         })
 
     maps.sort(key=lambda m: m['id'])
@@ -291,6 +323,7 @@ def build(raw_dir: str, site_dir: str) -> dict:
         'job2_breeds': len(breeds),
         'maps_with_monsters': len(maps),
         'maps_with_image': sum(1 for m in maps if m['img']),
+        'maps_with_shared_image': sum(1 for m in maps if m.get('img_shared')),
         'maps_without_image': sum(1 for m in maps if not m['img']),
         'maps_from_maplist': sum(1 for m in maps if m['in_maplist']),
         'maps_extra': sum(1 for m in maps if not m['in_maplist']),

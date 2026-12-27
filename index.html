@@ -252,6 +252,7 @@ html, body { height: 100%; overflow: hidden; font-family: 'Segoe UI', 'Meiryo UI
 .map-mirror-badge.same { color: var(--accent2); background: transparent; border: 1px solid #6d5520; }
 .map-same-badge { color: #9ae6b4; background: #0d2e1c; border: 1px solid #2f6b46; }
 .map-noimg-badge { color: var(--text-muted); background: transparent; border: 1px solid var(--border); font-weight: 400; }
+.map-noimg-badge.shared { color: #90caf9; border-color: #2f4a6b; }
 .map-empty { padding: 20px 14px; color: var(--text-muted); font-size: 11px; line-height: 1.7; text-align: center; }
 #sidebar-note {
   margin: 10px;
@@ -1322,6 +1323,7 @@ function buildMapList(filter = '') {
       }
     }
     if (!m.img) badges += ' <span class="map-noimg-badge" title="地形画像なし（マーカー位置のみ表示）">画像なし</span>';
+    else if (m.img_shared) badges += ` <span class="map-noimg-badge shared" title="地形画像は元マップ（${escHtml(m.img_from || '')}）と共用">画像共用</span>`;
     html += `<div class="map-item${active}" data-mid="${m.id}">` +
       `<span class="map-item-name">${escHtml(m.name)}${badges}</span>` +
       `<span class="map-item-count" title="出現種族数 / 🐾はテイム対象（一般4まで）の種族数">${m.bids.length}種 ` +
@@ -1592,6 +1594,7 @@ function renderMapPanel(view) {
   nameEl.title = map.name || '';
   meta.textContent = `${groupTxt} / ${view.npcGroups.length}NPC` +
     `${hasImage ? '' : ' ・ 画像なし'}` +
+    `${hasImage && map.img_shared ? ' ・ 画像は元マップと共用' : ''}` +
     (markerParts.length ? ` ・ ${markerParts.join(' / ')}` : '');
   panel.classList.toggle('no-image', !hasImage);
   main.classList.remove('map-no-image');
