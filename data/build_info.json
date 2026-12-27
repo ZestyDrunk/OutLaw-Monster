@@ -16,10 +16,10 @@
  "parse_errors": [],
  "mirrors": {
   "groups": 45,
-  "groups_with_diff": 35,
-  "groups_identical": 10,
-  "maps_in_groups": 170,
-  "maps_shown_in_list": 541,
-  "maps_hidden_as_identical": 127
+  "groups_with_diff": 2,
+  "groups_identical": 43,
+  "maps_in_groups": 130,
+  "maps_shown_in_list": 547,
+  "maps_hidden_as_identical": 121
  }
 }

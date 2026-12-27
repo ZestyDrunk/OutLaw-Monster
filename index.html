@@ -579,6 +579,13 @@ html, body { height: 100%; overflow: hidden; font-family: 'Segoe UI', 'Meiryo UI
 }
 .mirror-same b { color: var(--text); }
 .mirror-same .mirror-same-label { color: #9ae6b4; font-weight: 700; }
+.mirror-same.mirror-origin { border-left-color: var(--blue); }
+.mirror-origin .mirror-same-label { color: #90caf9; }
+.mirror-origin-list { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; }
+.mirror-origin-hint { color: var(--text-muted); font-size: 11px; }
+.mirror-inline-link { color: var(--blue); text-decoration: none; font-weight: 700; }
+.mirror-inline-link:hover { text-decoration: underline; }
+.mirror-sep { color: var(--text-muted); margin: 0 1px; }
 .mirror-details {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1777,15 +1784,39 @@ function mapLevelDiffList(baseMap, otherMap) {
   }
   const npcSig = mp => JSON.stringify((mp.npcs || []).map(n => [n.name, n.type, n.cnt, (n.points || []).map(p => p.join(',')).sort()]).sort());
   if (npcSig(baseMap) !== npcSig(otherMap)) {
-    diffs.push(`NPC配置 (NPC ${(baseMap.npcs || []).length}種 → ${(otherMap.npcs || []).length}種)`);
+    const a = (baseMap.npcs || []).length, b = (otherMap.npcs || []).length;
+    diffs.push(a !== b ? `NPC配置 (NPC ${a}種 → ${b}種)` : 'NPC配置（配置・地点数が異なる）');
   }
   const portalSig = mp => JSON.stringify((mp.portals || []).map(p => [p.x, p.y, p.to]).sort());
-  if (portalSig(baseMap) !== portalSig(otherMap)) diffs.push(`ポータル (${(baseMap.portals || []).length} → ${(otherMap.portals || []).length})`);
+  if (portalSig(baseMap) !== portalSig(otherMap)) {
+    const a = (baseMap.portals || []).length, b = (otherMap.portals || []).length;
+    diffs.push(a !== b ? `ポータル (${a} → ${b})` : 'ポータル（配置・移動先が異なる）');
+  }
   const secretSig = mp => JSON.stringify((mp.secret_entrances || []).map(p => [p.x, p.y]).sort());
   if (secretSig(baseMap) !== secretSig(otherMap)) diffs.push('秘密ダンジョン入口');
   const areaSig = mp => JSON.stringify((mp.areas || []).map(p => [p.x, p.y, p.name]).sort());
   if (areaSig(baseMap) !== areaSig(otherMap)) diffs.push('エリア名');
+  // モンスター配置座標（同じモンスター構成のときだけ座標の違いを明記）
+  const spawnPointSig = mapId => {
+    const out = new Map();
+    mapSpawns(mapId).forEach(({ b, sp }) => {
+      out.set(spawnKey(b.id, sp.iid), (sp.points || []).map(p => p.join(',')).sort().join(';'));
+    });
+    return out;
+  };
+  const pa = spawnPointSig(baseMap.id);
+  const pb = spawnPointSig(otherMap.id);
+  if (pa.size === pb.size) {
+    let posDiff = false;
+    pa.forEach((v, k) => { if (pb.has(k) && pb.get(k) !== v) posDiff = true; });
+    if (posDiff) diffs.push('モンスター配置座標');
+  }
   return diffs;
+}
+
+function mirrorInlineLinkHtml(v) {
+  return `<a class="mirror-inline-link" href="${escHtml(buildMapUrl(v.mapId))}" title="${escHtml(v.file)}">` +
+    `${escHtml(variantCompactLabel(v))}${v.isBaseline ? '（基準）' : ''}</a>`;
 }
 
 function renderMirrorSection(mid) {
@@ -1794,6 +1825,32 @@ function renderMirrorSection(mid) {
   root.classList.remove('has-content');
   root.innerHTML = '';
   const map = mid !== null ? getMapById(mid) : null;
+  if (!map) return;
+
+  // ---- 元マップ（低レベル側）：ミラーへの案内だけを1行で表示（比較対象外） ----
+  if (typeof MIRROR_DATA !== 'undefined' && MIRROR_DATA.byOrigin) {
+    const oi = MIRROR_DATA.byOrigin[String(map.id)];
+    if (oi) {
+      const group = mirrorGroupById(oi.groupId);
+      if (!group) return;
+      const base = group.variants.find(v => v.isBaseline) || group.variants[0];
+      const baseLabel = variantCompactLabel(base);
+      const parts = group.variants.map(v => v.display
+        ? mirrorInlineLinkHtml(v)
+        : `<span>${escHtml(variantCompactLabel(v))}</span>`);
+      const catLabel = group.category === '超級シリーズ' ? '超級マップ' : 'ミラー';
+      const stateTxt = group.hasDiff ? `${baseLabel}と差分あり` : 'ミラー同士は同一内容';
+      root.innerHTML = `<div class="mirror-same mirror-origin">` +
+        `<span class="mirror-same-label">🔁 ${escHtml(catLabel)}（別レベル）</span>` +
+        `<span class="mirror-origin-list">${parts.join('<span class="mirror-sep">・</span>')}</span>` +
+        `<span class="mirror-origin-hint">${escHtml(stateTxt)} ／ 比較は${escHtml(baseLabel)}のページで表示</span>` +
+        `</div>`;
+      root.classList.add('has-content');
+      return;
+    }
+  }
+
+  // ---- 比較メンバー（ミラー1等、または同一内容グループ） ----
   const mi = mirrorInfo(map);
   const group = mi ? mirrorGroupById(mi.groupId) : null;
   if (!group || !group.variants || group.variants.length < 2) return;
@@ -1801,18 +1858,23 @@ function renderMirrorSection(mid) {
   const baseline = group.variants.find(v => v.isBaseline) || group.variants[0];
   const variantByMapId = new Map(group.variants.map(v => [v.mapId, v]));
   const labelOf = v => variantCompactLabel(v);
+  const origin = group.origin || null;
+  const originLink = origin
+    ? `<a class="mirror-inline-link" href="${escHtml(buildMapUrl(origin.mapId))}" title="${escHtml(origin.file)}">${escHtml(origin.name)}</a>` : '';
 
-  // ---- 差分なしグループ：同一内容のミラー名を1行でまとめるだけ ----
+  // 差分なし：基準ページに他のミラー名だけをまとめる
   if (!group.hasDiff) {
-    const others = group.variants.filter(v => !v.display);
-    const names = others.map(labelOf).join('・');
-    root.innerHTML = `<div class="mirror-same"><span class="mirror-same-label">🔁 同一内容（差分なし）</span>` +
-      `<span>${escHtml(names)}</span></div>`;
+    const others = group.variants.filter(v => !v.isBaseline).map(labelOf).join('・');
+    root.innerHTML = `<div class="mirror-same">` +
+      `<span class="mirror-same-label">🔁 同一内容（差分なし）</span>` +
+      `<span>${escHtml(others)}</span>` +
+      (originLink ? `<span class="mirror-origin-hint">元マップ: ${originLink}</span>` : '') +
+      `</div>`;
     root.classList.add('has-content');
     return;
   }
 
-  // ---- 差分ありグループ：個別ページ＋ページ下部に比較表 ----
+  // ---- 差分あり：基準（ミラー1等）と、差分がある個別ページのバリアントを比較 ----
   const shown = group.variants.filter(v => v.display);
   const baselineMap = getMapById(baseline.mapId);
   const spawnMaps = new Map();   // mapId -> Map(key -> {b, sp})
@@ -1865,7 +1927,8 @@ function renderMirrorSection(mid) {
   });
   const hasMonsterDiff = monsterDiffs.length > 0;
   const badgeClass = hasMonsterDiff ? 'has-diff' : 'map-only';
-  const badgeText = hasMonsterDiff ? 'ミラー差分あり' : 'マップ配置のみ差分';
+  const diffWord = group.category === '同一内容' ? '差分あり' : 'ミラー差分あり';
+  const badgeText = hasMonsterDiff ? diffWord : 'マップ配置のみ差分';
 
   // メンバー一覧（表示対象はリンク、同一内容は名前だけ）
   const memberHtml = group.variants.map(v => {
@@ -1876,7 +1939,7 @@ function renderMirrorSection(mid) {
     if (current) return `<span class="mirror-member current" title="${file}"><span class="mirror-role">${role}</span> このマップ</span>`;
     if (v.display) return `<a class="mirror-member" href="${escHtml(buildMapUrl(v.mapId))}" title="${file}"><span class="mirror-role">${role}</span> ${name}</a>`;
     const host = variantByMapId.get(v.sameAs);
-    const hostLabel = host ? labelOf(host) : '代表';
+    const hostLabel = host ? labelOf(host) : '基準';
     return `<span class="mirror-member hidden" title="${file}"><span class="mirror-role">${role}</span> ${escHtml(hostLabel)}と同一</span>`;
   }).join('');
 
@@ -1887,10 +1950,7 @@ function renderMirrorSection(mid) {
     const bodyRows = md.rows.map(row => {
       const v = row.v;
       const cells = cols.map(c => {
-        if (!row.raw) {
-          const missCls = c.key === 'npc' ? 'diff-missing' : 'diff-missing';
-          return `<td class="${missCls}">出現なし</td>`;
-        }
+        if (!row.raw) return `<td class="diff-missing">出現なし</td>`;
         const isDiff = row.diffCols.includes(c.key);
         let cls = '';
         let arrow = '';
@@ -1927,7 +1987,7 @@ function renderMirrorSection(mid) {
   });
 
   const notes = [];
-  notes.push(`比較基準: ${baseline.role}「${baseline.name}」。表示対象の各マップを基準と比較しています（差分セルはオレンジ色）。`);
+  notes.push(`比較基準: 「${baseline.name}」。表示対象の各マップをこの基準と比較しています（差分セルはオレンジ色）。`);
   if (!hasMonsterDiff) notes.push('モンスターの能力・出現数に差分はありません（マップ配置のみ異なります）。');
   if (hasMonsterDiff && noDiffCount > 0) notes.push(`他の ${noDiffCount} 種は全項目で変化なし。`);
 
@@ -1938,6 +1998,7 @@ function renderMirrorSection(mid) {
     `<span class="mirror-count">${hasMonsterDiff ? `${monsterDiffs.length}種に差分` : '配置のみ差分'} / 表示${shown.length}マップ</span>` +
     `</summary><div class="mirror-body">` +
     `<div class="mirror-members">${memberHtml}</div>` +
+    (originLink ? `<div class="mirror-note">比較対象はミラー同士です。元マップ（別レベル）: ${originLink} は比較に含めていません。</div>` : '') +
     notes.map(n => `<div class="mirror-note">${escHtml(n)}</div>`).join('') +
     (mapNotes.length ? `<div class="mirror-note">${mapNotes.map(n => escHtml(n)).join('<br>')}</div>` : '') +
     tables +

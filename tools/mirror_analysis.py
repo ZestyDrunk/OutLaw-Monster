@@ -6,24 +6,28 @@ Builds MIRROR_DATA from the generated MONSTER_DATA structure.
 Grouping
 --------
 1. Mirror families: maps whose display name carries a mirror / super token
-   (ミラーN, 超級-N) are grouped with their base map.  The base map is located
-   by the normalized file stem (``[805]m10_s01_f11_m1.rmd`` -> ``m10_s01_f11``)
-   and the core display name (tokens removed).
+   (ミラーN, 超級-N) are grouped together (variants only).  The family key is
+   the normalized file stem (``[805]m10_s01_f11_m1.rmd`` -> ``m10_s01_f11``)
+   plus the core display name (tokens removed).
+   The original (low level) map is recorded as ``origin`` but is NOT part of
+   the comparison: mirror differences are always measured against
+   **ミラー1** (or **超級-1** for super series), never against the original.
 2. Remaining maps sharing the same coarse signature (same spawn layout) are
-   grouped as "同一内容" duplicates.
+   grouped as "同一内容" duplicates and compared against their representative.
 
 Variant rules
 -------------
-* The baseline (original map, or the first variant when no original is cached)
-  is always shown in the map list.
+* The comparison baseline (ミラー1 / 超級-1, or the representative for
+  "同一内容" groups) is always shown in the map list.
 * A variant that is completely identical to an already shown variant is hidden
   from the map list (``display: false``, ``sameAs`` points to the shown one);
-  the page of that variant lists its name compactly.
-* A variant that differs from the baseline gets its own page (``display: true``)
-  and a comparison table at the bottom of the page.
+  the baseline page lists those names compactly.
+* A variant that differs from the baseline gets its own page
+  (``display: true``) and a comparison table at the bottom of the page.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import unicodedata
@@ -35,36 +39,6 @@ MIRROR_RE = re.compile(r'ミラー\s*(\d+)')
 SUPER_RE = re.compile(r'超級\s*[-－ー−]?\s*(\d+)')
 SUPER_MIRROR_RE = re.compile(r'超級\s*ミラー\s*(\d+)')
 STEM_M_RE = re.compile(r'[_\- ]m(\d+)$', re.I)
-
-IMMUNE_LABELS = {
-    'stun': '気絶無効', 'stone': '石化無効', 'charm': '魅了無効', 'freeze': '氷結無効',
-    'knockback': 'ノックバック無効', 'physical': '物理無効', 'magic': '魔法無効', 'confuse': '混乱無効',
-}
-
-# fields compared for each monster spawn (key, label)
-SPAWN_FIELDS = [
-    ('npc', '表示名'),
-    ('group', 'グループ名'),
-    ('min', 'Lv下限'),
-    ('max', 'Lv上限'),
-    ('chp', 'HP補正'),
-    ('cexp', 'EXP補正'),
-    ('cap', '攻撃倍率'),
-    ('cfinal', '被ダメ倍率'),
-    ('sx', '表示倍率X'),
-    ('sy', '表示倍率Y'),
-    ('pop', 'リポップ'),
-    ('cnt', '出現数'),
-    ('rev', 'INT⇔WIS'),
-    ('invincible', '無敵'),
-    ('no_exp', 'EXPなし'),
-    ('no_drop_item', 'ドロップなし'),
-    ('no_drop_gold', 'Goldなし'),
-    ('key_monster', 'キーモンスター'),
-    ('block_tame', 'テイム不可'),
-    ('immune', '無効'),
-    ('points', '配置座標'),
-]
 
 
 def nfkc(text: str) -> str:
@@ -115,12 +89,21 @@ def role_label(token) -> str:
     return f'超級ミラー{num}'
 
 
+def variant_order(m):
+    """Order key for mirror/super variants: 超級-1, 超級-2, ..., ミラー1, ミラー2, ..."""
+    tok = variant_token(m.get('name', ''))
+    if tok:
+        family = 0 if tok[0] in ('super', 'supermirror') else 1
+        return (family, tok[1], m['file'].lower(), m['id'])
+    return (2, 0, m['file'].lower(), m['id'])
+
+
 def spawn_points_key(sp):
     return tuple(sorted((int(p[0]), int(p[1])) for p in sp.get('points', [])))
 
 
 def spawn_compare_key(sp, include_points=True):
-    """Canonical key for full content equality."""
+    """Canonical key for spawn content comparison."""
     immune = tuple(sorted((sp.get('immune') or {}).items()))
     base = (
         sp.get('npc', ''), sp.get('group', ''), sp.get('min', 0), sp.get('max', 0),
@@ -168,22 +151,6 @@ def map_full_key(mp, spawns_by_mid):
     )
 
 
-def map_level_diffs(mp, base_mp, spawns_by_mid):
-    """Human readable map-level differences of mp against base_mp."""
-    diffs = []
-    if int(mp.get('w', 0)) != int(base_mp.get('w', 0)) or int(mp.get('h', 0)) != int(base_mp.get('h', 0)):
-        diffs.append(f"マップサイズ ({base_mp.get('w')}×{base_mp.get('h')} → {mp.get('w')}×{mp.get('h')})")
-    if map_npc_key(mp) != map_npc_key(base_mp):
-        diffs.append(f"NPC配置 (NPC {len(base_mp.get('npcs', []))}種 → {len(mp.get('npcs', []))}種)")
-    if map_portal_key(mp) != map_portal_key(base_mp):
-        diffs.append(f"ポータル ({len(base_mp.get('portals', []))} → {len(mp.get('portals', []))})")
-    if map_secret_key(mp) != map_secret_key(base_mp):
-        diffs.append('秘密ダンジョン入口')
-    if map_area_key(mp) != map_area_key(base_mp):
-        diffs.append('エリア名')
-    return diffs
-
-
 def file_score(file_name: str) -> int:
     base = file_name.lower()
     if base.endswith('.rmd'):
@@ -197,18 +164,15 @@ def file_score(file_name: str) -> int:
         score += 500
     if 'mirror' in base or 'mira' in base:
         score += 1000
-    # lower index prefix is preferred slightly
     return score
 
 
-def pick_baseline(members):
-    """Prefer: maplist + image > image > non-variant > shorter file name > id."""
+def pick_representative(members):
+    """For non-mirror duplicate groups: maplist+image > image > shorter file name > id."""
     def rank(m):
-        tok = variant_token(m['name'])
         return (
             0 if (m.get('in_maplist') and m.get('img')) else 1,
             0 if m.get('img') else 1,
-            1 if tok else 0,
             file_score(m['file']),
             m['file'].lower(),
             m['id'],
@@ -216,86 +180,83 @@ def pick_baseline(members):
     return sorted(members, key=rank)[0]
 
 
-def variant_rank(m, baseline):
-    if m['id'] == baseline['id']:
-        return (0, 0, 0, m['file'].lower())
-    tok = variant_token(m['name'])
-    if tok:
-        order = {'super': 1, 'supermirror': 1, 'mirror': 2}[tok[0]]
-        return (1, order, tok[1], m['file'].lower())
-    return (2, 0, 0, m['file'].lower())
-
-
 def build_mirror_data(data: dict) -> dict:
     maps = [m for m in data.get('maps', []) if not is_guild_map(m.get('name', ''))]
-    by_id = {m['id']: m for m in maps}
     spawns_by_mid = defaultdict(list)
     for b in data.get('breeds', []):
         for sp in b.get('maps', []):
             spawns_by_mid[sp['mid']].append((b['id'], sp['iid'], sp))
 
-    # ---- 1. mirror families ------------------------------------------------
-    families = defaultdict(list)      # key -> [maps]
-    variants = defaultdict(list)      # key -> [variant maps]
+    # ---- 1. mirror / super families (variants only) ------------------------
+    variants_by_key = defaultdict(list)
     for m in maps:
         tok = variant_token(m.get('name', ''))
         if not tok:
             continue
         key = (base_stem(m['file']), core_name(m['name']))
-        variants[key].append(m)
+        variants_by_key[key].append(m)
+
+    # origin maps (low level originals) are recorded per family key
+    origins_by_key = {}
     for m in maps:
-        tok = variant_token(m.get('name', ''))
-        if tok:
+        if variant_token(m.get('name', '')):
             continue
         key = (base_stem(m['file']), core_name(m['name']))
-        if key in variants:
-            families[key].append(m)
-    for key, vs in variants.items():
-        families[key].extend(vs)
+        if key in variants_by_key:
+            cur = origins_by_key.get(key)
+            if cur is None or pick_representative([cur, m])['id'] == m['id']:
+                origins_by_key[key] = m
 
-    in_family = set()
+    in_family_ids = set()
     raw_groups = []
-    for key, members in families.items():
-        # dedupe preserving order
-        uniq = list({m['id']: m for m in members}.values())
-        in_family.update(m['id'] for m in uniq)
-        raw_groups.append({'source': 'family', 'members': uniq})
+    for key, vs in variants_by_key.items():
+        uniq = list({m['id']: m for m in vs}.values())
+        if len(uniq) < 2:
+            # A lone "ミラー" without siblings has nothing to compare; leave it as a normal map.
+            continue
+        in_family_ids.update(m['id'] for m in uniq)
+        origin = origins_by_key.get(key)
+        if origin is not None:
+            in_family_ids.add(origin['id'])
+        raw_groups.append({'source': 'mirror', 'members': uniq, 'origin': origin})
 
     # ---- 2. remaining maps sharing the same coarse signature --------------
     sig_groups = defaultdict(list)
     for m in maps:
-        if m['id'] in in_family:
+        if m['id'] in in_family_ids:
             continue
         sig_groups[m.get('sig', '')].append(m)
     for sig, members in sig_groups.items():
         if len(members) >= 2 and sig:
-            raw_groups.append({'source': 'sig', 'members': members})
+            raw_groups.append({'source': 'sig', 'members': members, 'origin': None})
 
     # ---- 3. build groups ---------------------------------------------------
     groups = []
     by_map = {}
-    for gid, raw in enumerate(sorted(raw_groups, key=lambda g: (
-            -max((m.get('id', 0) for m in g['members'])), g['members'][0]['file'].lower())), 1):
+    by_origin = {}
+
+    def next_gid():
+        return len(groups) + 1
+
+    for raw in raw_groups:
         members = raw['members']
-        if len(members) < 2:
-            continue
-        baseline = pick_baseline(members)
-        ordered = sorted(members, key=lambda m: variant_rank(m, baseline))
+        if raw['source'] == 'mirror':
+            ordered = sorted(members, key=variant_order)
+            baseline = ordered[0]            # ミラー1 / 超級-1
+            origin = raw['origin']
+        else:
+            baseline = pick_representative(members)
+            rest = sorted((m for m in members if m['id'] != baseline['id']),
+                          key=lambda m: (file_score(m['file']), m['file'].lower(), m['id']))
+            ordered = [baseline] + rest
+            origin = None
 
-        # map-level diff per member (vs baseline)
-        map_notes_by_mid = {}
-        for m in ordered:
-            if m['id'] == baseline['id']:
-                continue
-            md = map_level_diffs(m, baseline, spawns_by_mid)
-            if md:
-                map_notes_by_mid[m['id']] = md
-
-        # decide display / sameAs
-        kept = []                      # [(full_key, map)]
-        variant_entries = []
+        base_key = map_full_key(baseline, spawns_by_mid)
+        kept = []          # [(full_key, map)]
+        entries = []
         any_diff = False
-        for idx, m in enumerate(ordered):
+
+        for m in ordered:
             fk = map_full_key(m, spawns_by_mid)
             same_as = None
             for km, other in kept:
@@ -308,23 +269,19 @@ def build_mirror_data(data: dict) -> dict:
                 display = False
             else:
                 display = True
-            # role
-            if m['id'] == baseline['id']:
-                tok = variant_token(m['name'])
-                if raw['source'] == 'sig':
-                    role = 'オリジナル'
-                elif tok:
-                    role = role_label(tok)
-                else:
-                    role = 'オリジナル'
+            if fk != base_key:
+                any_diff = True
+
+            if raw['source'] == 'mirror':
+                role = role_label(variant_token(m['name'])) or 'ミラー'
             else:
-                tok = variant_token(m['name'])
-                if tok:
-                    role = role_label(tok)
-                elif raw['source'] == 'sig':
-                    role = '別名マップ' if core_name(m['name']) != core_name(baseline['name']) else '同一名ファイル'
+                if m['id'] == baseline['id']:
+                    role = 'オリジナル'
+                elif core_name(m['name']) == core_name(baseline['name']):
+                    role = '同一名ファイル'
                 else:
-                    role = 'オリジナル' if m['id'] == baseline['id'] else '別名マップ'
+                    role = '別名マップ'
+
             entry = {
                 'mapId': m['id'],
                 'file': m['file'],
@@ -336,38 +293,37 @@ def build_mirror_data(data: dict) -> dict:
                 'hasImage': bool(m.get('img')),
                 'inMaplist': bool(m.get('in_maplist')),
             }
-            variant_entries.append(entry)
+            entries.append(entry)
             if display:
                 kept.append((fk, m))
-            # diff vs baseline (spawn table values + map level)
-            if m['id'] != baseline['id']:
-                if m['id'] in map_notes_by_mid:
-                    any_diff = True
-                if spawns_compare_to_baseline(m, baseline, spawns_by_mid):
-                    any_diff = True
 
-        # category
-        kinds = {variant_token(m['name'])[0] for m in ordered if variant_token(m['name'])}
-        if raw['source'] == 'sig':
-            category = '同一内容'
-        elif 'super' in kinds or 'supermirror' in kinds:
-            category = '超級シリーズ'
-        elif 'mirror' in kinds:
-            category = 'ミラー'
+        if raw['source'] == 'mirror':
+            kinds = {variant_token(m['name'])[0] for m in ordered}
+            category = '超級シリーズ' if ('super' in kinds or 'supermirror' in kinds) else 'ミラー'
+            if origin is not None:
+                gname = origin['name']
+            else:
+                gname = core_name(baseline['name']) or baseline['name']
         else:
             category = '同一内容'
+            gname = baseline['name']
 
+        gid = next_gid()
+        origin_entry = None
+        if origin is not None:
+            origin_entry = {'mapId': origin['id'], 'name': origin['name'], 'file': origin['file']}
         group = {
             'id': gid,
             'category': category,
             'source': raw['source'],
-            'name': baseline['name'],
+            'name': gname,
             'baselineId': baseline['id'],
             'hasDiff': bool(any_diff),
-            'variants': variant_entries,
+            'origin': origin_entry,
+            'variants': entries,
         }
         groups.append(group)
-        for e in variant_entries:
+        for e in entries:
             by_map[str(e['mapId'])] = {
                 'groupId': gid,
                 'role': e['role'],
@@ -377,29 +333,18 @@ def build_mirror_data(data: dict) -> dict:
                 'hasDiff': bool(any_diff),
                 'category': category,
             }
+        if origin_entry is not None:
+            by_origin[str(origin['id'])] = {
+                'groupId': gid,
+                'baselineId': baseline['id'],
+                'hasDiff': bool(any_diff),
+                'category': category,
+            }
 
-    return {
-        'groups': groups,
-        'byMap': by_map,
-    }
-
-
-def spawns_compare_to_baseline(m, baseline, spawns_by_mid):
-    """True if any monster spawn differs in the table-relevant fields."""
-    a = {(bid, iid): sp for bid, iid, sp in spawns_by_mid.get(baseline['id'], [])}
-    b = {(bid, iid): sp for bid, iid, sp in spawns_by_mid.get(m['id'], [])}
-    if set(a) != set(b):
-        return True
-    for k in a:
-        ka = spawn_compare_key(a[k], include_points=False)
-        kb = spawn_compare_key(b[k], include_points=False)
-        if ka != kb:
-            return True
-    return False
+    return {'groups': groups, 'byMap': by_map, 'byOrigin': by_origin}
 
 
 def write_mirror_js(site_dir: str, mirror_data: dict) -> str:
-    import json
     path = os.path.join(site_dir, 'data', 'mirror_data.js')
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
